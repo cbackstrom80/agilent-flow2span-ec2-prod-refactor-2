@@ -1,0 +1,11 @@
+deployment_environment = "AGILENT-NETWORK-PROD"
+enable_detectors       = true
+target_sites           = 75
+mts_budget             = 1250000
+
+# Optional data link. Leave disabled until you confirm the URL shape for your realm/UI.
+enable_trace_data_links       = false
+apm_trace_search_url_template = ""
+
+# Data link target for APM trace search. Update realm as needed.
+splunk_app_url = "https://app.us0.signalfx.com"

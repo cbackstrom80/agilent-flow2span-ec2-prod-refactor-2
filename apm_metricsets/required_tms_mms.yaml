@@ -1,0 +1,76 @@
+# Required APM span tag indexing plan for the 75-site Agilent Network POC.
+# Activate these from Settings > APM & RUM MetricSets after traces are visible.
+# TMS are created by indexing span tags. MMS are created from service-level indexed tags.
+service_name: agilent-flow2span
+required_tms:
+  service_scoped:
+    - tag: agilent.network.site.name
+      reason: Break APM RED metrics and Tag Spotlight down by network site.
+      cardinality_goal: 75
+    - tag: agilent.network.link.name
+      reason: Troubleshoot link-specific flow/conversation performance.
+      cardinality_goal: 150
+    - tag: agilent.network.qos.class
+      reason: Troubleshoot latency/error/request patterns by QoS/CoS class.
+      cardinality_goal: 6
+    - tag: agilent.network.app.name
+      reason: Troubleshoot application classes riding each QoS queue.
+      cardinality_goal: 8
+    - tag: agilent.network.conversation.id
+      reason: Drill from metric trace-sample rows into exact conversation traces.
+      cardinality_goal: bounded by top-talker trace sampling, not all raw flows
+    - tag: agilent.network.duress
+      reason: Separate baseline traces from congestion/root-cause traces.
+      cardinality_goal: 2
+    - tag: agilent.network.duress.reason
+      reason: Explain why a trace was retained under duress-gated trace control.
+      cardinality_goal: 4
+  optional_after_demo:
+    - tag: agilent.network.client.community
+      reason: Dependency troubleshooting by client community.
+    - tag: agilent.network.server.community
+      reason: Dependency troubleshooting by server community.
+required_mms:
+  - id: network_site_qos
+    scope: service
+    service: agilent-flow2span
+    dimensions:
+      - agilent.network.site.name
+      - agilent.network.qos.class
+    use_for:
+      - site utilization by QoS class
+      - service RED by site/QoS
+  - id: network_site_link_qos
+    scope: service
+    service: agilent-flow2span
+    dimensions:
+      - agilent.network.site.name
+      - agilent.network.link.name
+      - agilent.network.qos.class
+    use_for:
+      - link-specific troubleshooting and detectors
+  - id: network_site_qos_app
+    scope: service
+    service: agilent-flow2span
+    dimensions:
+      - agilent.network.site.name
+      - agilent.network.qos.class
+      - agilent.network.app.name
+    use_for:
+      - app/QoS service RED overlays
+      - Tag Spotlight and troubleshooting pivots
+  - id: network_site_qos_duress
+    scope: service
+    service: agilent-flow2span
+    dimensions:
+      - agilent.network.site.name
+      - agilent.network.qos.class
+      - agilent.network.duress
+    use_for:
+      - compare baseline vs congestion traces
+      - validate duress-gated trace control
+notes:
+  - Do not create MMS with agilent.network.conversation.id initially. Use it as TMS/trace-search only.
+  - Keep each MMS to 2-3 custom dimensions at first; Splunk supports up to 5, but cardinality grows quickly.
+  - The duress MMS is bounded because agilent.network.duress is boolean.
+  - Dots in custom dimension names can appear as underscores in non-histogram MMS time series; check the APM MetricSets UI for exact dimension names and sf_mms_id values.

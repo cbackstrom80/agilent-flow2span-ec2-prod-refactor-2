@@ -1,0 +1,149 @@
+From 0000000000000000000000000000000000000001 Mon Sep 17 00:00:00 2001
+From: Flow2Span Patch Kit <flow2span@example.invalid>
+Date: Tue, 16 Jun 2026 00:00:00 -0600
+Subject: [PATCH 1/2] receiver/netflowreceiver: emit ToS, DSCP, QoS, VLAN and
+ interface attrs
+
+The Flow2Span connector can already be configured to derive DSCP/QoS from
+`flow.tos`, but the stock netflowreceiver does not expose that field as a
+structured attribute. This adds structured ToS/DSCP/ECN/QoS attributes while
+keeping `send_raw: false` and preserving normal parsed attributes.
+
+Do not use `send_raw: true` for the Flow2Span production path. `send_raw` skips
+attribute parsing and puts the raw producer message in the log body; that is
+useful for debugging, not for low-cardinality aggregation.
+---
+ receiver/netflowreceiver/parser.go | 88 ++++++++++++++++++++++++++++++
+ 1 file changed, 88 insertions(+)
+
+diff --git a/receiver/netflowreceiver/parser.go b/receiver/netflowreceiver/parser.go
+index 1111111111..2222222222 100644
+--- a/receiver/netflowreceiver/parser.go
++++ b/receiver/netflowreceiver/parser.go
+@@ -1,7 +1,8 @@
+ package netflowreceiver
+ 
+ import (
+ 	"errors"
++	"fmt"
+ 	"net/netip"
+ 	"time"
+ 
+@@ -150,6 +151,84 @@ func getFlowTypeName(flowType int32) string {
+ 	return "unknown"
+ }
+ 
++func dscpFromTOS(tos uint32) uint32 {
++	// The DSCP value is the most significant 6 bits of the IPv4 ToS / IPv6
++	// traffic class field. ECN is kept separately as the lower 2 bits.
++	return (tos >> 2) & 0x3f
++}
++
++func ecnFromTOS(tos uint32) uint32 {
++	return tos & 0x03
++}
++
++func dscpName(dscp uint32) string {
++	switch dscp {
++	case 0:
++		return "be"
++	case 8:
++		return "cs1"
++	case 10:
++		return "af11"
++	case 12:
++		return "af12"
++	case 14:
++		return "af13"
++	case 16:
++		return "cs2"
++	case 18:
++		return "af21"
++	case 20:
++		return "af22"
++	case 22:
++		return "af23"
++	case 24:
++		return "cs3"
++	case 26:
++		return "af31"
++	case 28:
++		return "af32"
++	case 30:
++		return "af33"
++	case 32:
++		return "cs4"
++	case 34:
++		return "af41"
++	case 36:
++		return "af42"
++	case 38:
++		return "af43"
++	case 40:
++		return "cs5"
++	case 46:
++		return "ef"
++	case 48:
++		return "cs6"
++	case 56:
++		return "cs7"
++	default:
++		return fmt.Sprintf("dscp_%d", dscp)
++	}
++}
++
++func qosClassFromDSCP(dscp uint32) string {
++	switch {
++	case dscp == 46:
++		return "voice"
++	case dscp == 34 || dscp == 36 || dscp == 38:
++		return "video"
++	case dscp == 26 || dscp == 28 || dscp == 30:
++		return "critical_data"
++	case dscp == 48 || dscp == 56:
++		return "network_control"
++	case dscp == 8:
++		return "scavenger"
++	case dscp == 0:
++		return "best_effort"
++	default:
++		return "other"
++	}
++}
++
+ // addMessageAttributes parses the message attributes and adds them to the log record
+ func addMessageAttributes(m producer.ProducerMessage, r *plog.LogRecord) error {
+ 	// we know msg is ProtoProducerMessage because that is the parent producer
+@@ -197,6 +272,30 @@ func addMessageAttributes(m producer.ProducerMessage, r *plog.LogRecord) error {
+ 	r.Attributes().PutInt("flow.sampling_rate", int64(pm.SamplingRate))
+ 	r.Attributes().PutStr("flow.sampler_address", samplerAddr.String())
+ 	r.Attributes().PutInt("flow.tcp_flags", int64(pm.TcpFlags))
++
++	// QoS / differentiated services attributes. These are intentionally emitted
++	// as low-cardinality normalized attributes so downstream connectors can build
++	// QoS metrics without parsing the raw message body.
++	tos := pm.IpTos
++	dscp := dscpFromTOS(tos)
++	ecn := ecnFromTOS(tos)
++	r.Attributes().PutInt("flow.tos", int64(tos))
++	r.Attributes().PutInt("network.tos", int64(tos))
++	r.Attributes().PutInt("flow.dscp", int64(dscp))
++	r.Attributes().PutInt("network.dscp", int64(dscp))
++	r.Attributes().PutInt("network.ecn", int64(ecn))
++	r.Attributes().PutStr("flow.qos.name", dscpName(dscp))
++	r.Attributes().PutStr("flow.qos.class", qosClassFromDSCP(dscp))
++
++	// Extra network context that exists in GoFlow2 but was previously dropped by
++	// the OTel receiver. These are useful for site/link attribution and should be
++	// kept off unbounded aggregate metrics unless explicitly whitelisted.
++	r.Attributes().PutInt("network.interface.in", int64(pm.InIf))
++	r.Attributes().PutInt("network.interface.out", int64(pm.OutIf))
++	r.Attributes().PutInt("network.inner_vlan.id", int64(pm.SrcVlan))
++	r.Attributes().PutInt("network.outer_vlan.id", int64(pm.DstVlan))
++	r.Attributes().PutInt("network.vlan.id", int64(pm.VlanId))
++	r.Attributes().PutInt("flow.forwarding_status", int64(pm.ForwardingStatus))
+ 
+ 	return nil
+ }
+-- 
+2.42.0
